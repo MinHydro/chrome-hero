@@ -1,6 +1,9 @@
 [package]
 name = "chrome-hero"
 version = "0.1.0"
-edition = "2024"
+edition = "2021"
 
 [dependencies]
+glam = "0.27"
+# Only the formats we need: PNG for output images, HDR for environment maps.
+image = { version = "0.24", default-features = false, features = ["png", "hdr"] }
