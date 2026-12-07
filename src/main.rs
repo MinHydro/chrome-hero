@@ -190,7 +190,7 @@ fn run_ibl(args: &[String]) {
             scenes::obj_helmet_scene(opts.model.as_deref().unwrap(), opts.model_yaw_deg, aspect, opts.bvh)
         }
     };
-    let (scene, camera, triangles) = match built {
+    let (mut scene, camera, triangles) = match built {
         Ok(b) => b,
         Err(e) => {
             eprintln!("{e}");
@@ -199,6 +199,17 @@ fn run_ibl(args: &[String]) {
     };
     if triangles > 0 {
         println!("{triangles} triangles, bvh {}", if opts.bvh { "on" } else { "off" });
+    }
+    if opts.points {
+        scenes::add_point_lights(&mut scene);
+        let start = std::time::Instant::now();
+        let film = render::render(&camera, &scene, opts.width, opts.height);
+        film.save(&opts.out).unwrap();
+        println!(
+            "wrote {} ({}x{}, point lights, Blinn-Phong) in {:.1} s",
+            opts.out, opts.width, opts.height, start.elapsed().as_secs_f32()
+        );
+        return;
     }
     let settings = render::IblSettings {
         width: opts.width,

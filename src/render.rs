@@ -1,7 +1,7 @@
 use glam::Vec3;
 use crate::camera::Camera;
 use crate::film::Film;
-use crate::material::shade_pixel;
+use crate::material::{shade_pixel, Material};
 use crate::scene::Scene;
 use crate::envmap::EnvMap;
 use crate::sampling::Rng;
@@ -21,7 +21,10 @@ pub fn render(camera: &Camera, scene: &Scene, width: u32, height: u32) -> Film {
             let ray = camera.get_ray(s, t);
 
             let color = match scene.hit(&ray, 1e-4, f32::INFINITY) {
-                Some(rec) => shade_pixel(&rec, &ray, scene),
+                Some(mut rec) => {
+                    rec.material = phong_equivalent(rec.material);
+                    shade_pixel(&rec, &ray, scene)
+                }
                 None => scene.background,
             };
             film.set_pixel(x, y, to_rgb8(color));
@@ -39,6 +42,19 @@ fn to_rgb8(c: Vec3) -> [u8; 3] {
         (c.y * 255.0).round() as u8,
         (c.z * 255.0).round() as u8,
     ]
+}
+
+/// Point lights and Blinn-Phong know nothing about mirror or glass rays, so for the
+/// "before" image a mirror becomes a shiny colored surface and glass a shiny tinted one.
+/// Ordinary materials are returned unchanged.
+pub fn phong_equivalent(m: Material) -> Material {
+    if m.transparent {
+        Material::phong(m.diffuse * 0.4, Vec3::splat(0.8), 100.0)
+    } else if m.mirror.max_element() > 0.0 {
+        Material::phong(m.mirror * 0.6, Vec3::splat(0.8), 64.0)
+    } else {
+        m
+    }
 }
 pub struct IblSettings {
     pub width: u32,
@@ -179,6 +195,36 @@ mod tests {
                 assert_eq!(one.get_pixel(x, y), many.get_pixel(x, y), "pixel ({x}, {y})");
             }
         }
+    }
+        #[test]
+    fn ordinary_materials_pass_through_unchanged() {
+        let m = Material::phong(Vec3::new(0.2, 0.4, 0.6), Vec3::splat(0.5), 30.0);
+        let p = phong_equivalent(m);
+        assert_eq!((p.diffuse, p.specular, p.shininess), (m.diffuse, m.specular, m.shininess));
+    }
+
+    #[test]
+    fn mirror_and_glass_become_ordinary_shiny_materials() {
+        for m in [Material::chrome(), Material::glass(1.5, Vec3::ONE)] {
+            let p = phong_equivalent(m);
+            assert!(!p.transparent && p.mirror == Vec3::ZERO);
+            assert!(p.diffuse.max_element() > 0.0 && p.specular.max_element() > 0.0);
+        }
+    }
+
+    #[test]
+    fn a_chrome_ball_under_a_point_light_is_not_black() {
+        let ball: Box<dyn crate::shape::Shape> =
+            Box::new(crate::sphere::Sphere::new(Vec3::new(0.0, 0.0, -5.0), 1.0, Material::chrome()));
+        let scene = Scene {
+            shapes: vec![ball],
+            lights: vec![crate::scene::PointLight { position: Vec3::new(0.0, 2.0, 2.0), intensity: Vec3::ONE }],
+            ambient: Vec3::ZERO,
+            background: Vec3::ZERO,
+        };
+        let cam = Camera::new(Vec3::ZERO, -Vec3::Z, Vec3::Y, 50.0, 4.0 / 3.0);
+        let film = render(&cam, &scene, 8, 6);
+        assert!(film.get_pixel(4, 3)[0] > 0);
     }
 }
 
