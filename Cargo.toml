@@ -7,3 +7,4 @@ edition = "2021"
 glam = "0.27"
 # Only the formats we need: PNG for output images, HDR for environment maps.
 image = { version = "0.24", default-features = false, features = ["png", "hdr"] }
+rayon = "1.8"

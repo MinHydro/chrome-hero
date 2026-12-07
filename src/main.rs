@@ -12,11 +12,16 @@ mod shape;
 mod sphere;
 mod transform;
 mod mesh;
+mod bvh;
 mod envmap;
+mod envsampler;
 mod objreader;
 mod refract;
 mod sampling;
 mod tonemap;
+mod trace;
+mod scenes;
+mod options;
 
 use glam::Vec3;
 use camera::Camera;
@@ -30,7 +35,7 @@ use transform::Transform;
 fn ground() -> Box<dyn Shape> {
     Box::new(Plane::new(
         Transform::identity(),
-        Material { diffuse: Vec3::splat(0.7), specular: Vec3::ZERO, shininess: 1.0 },
+        Material::phong(Vec3::splat(0.7), Vec3::ZERO, 1.0),
     ))
 }
 
@@ -43,7 +48,7 @@ fn objects(colors: [Vec3; 4], specular: Vec3, shininess: [f32; 4]) -> Vec<Box<dy
         shapes.push(Box::new(Sphere::new(
             Vec3::new(xs[i], 1.0, zs[i]),
             1.0,
-            Material { diffuse: colors[i], specular, shininess: shininess[i] },
+            Material::phong(colors[i], specular, shininess[i]),
         )));
     }
     shapes
@@ -153,6 +158,67 @@ fn main() {
             let path = args.get(2).map(String::as_str).unwrap_or("assets/venice_dawn_1_1k.hdr");
             preview(path);
         }
+        Some("ibl") => run_ibl(&args[2..]),
         _ => render_point_light_images(),
     }
+}
+
+/// `cargo run --release -- ibl [hdr file] [--spp 16] [--width 640] ...`
+fn run_ibl(args: &[String]) {
+    let opts = match options::IblOptions::parse(args) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{e}");
+            return;
+        }
+    };
+    let env = match envmap::EnvMap::load(&opts.hdr_path) {
+        Ok(m) => m.with_rotation(opts.yaw_deg.to_radians()),
+        Err(e) => {
+            eprintln!("{e}");
+            return;
+        }
+    };
+    let aspect = opts.width as f32 / opts.height as f32;
+    let built = match opts.scene {
+        options::SceneName::Spheres => {
+            let (scene, camera) = scenes::sphere_scene(aspect);
+            Ok((scene, camera, 0))
+        }
+        options::SceneName::Placeholder => Ok(scenes::placeholder_helmet_scene(aspect, opts.bvh)),
+        options::SceneName::Helmet => {
+            scenes::obj_helmet_scene(opts.model.as_deref().unwrap(), opts.model_yaw_deg, aspect, opts.bvh)
+        }
+    };
+    let (scene, camera, triangles) = match built {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("{e}");
+            return;
+        }
+    };
+    if triangles > 0 {
+        println!("{triangles} triangles, bvh {}", if opts.bvh { "on" } else { "off" });
+    }
+    let settings = render::IblSettings {
+        width: opts.width,
+        height: opts.height,
+        samples: opts.samples,
+        exposure: opts.exposure,
+        clamp: opts.clamp,
+        importance: opts.importance,
+        progress: true,
+    };
+    if opts.threads > 0 {
+        // Ignore the error if a pool already exists; the default (all cores) is fine then.
+        rayon::ThreadPoolBuilder::new().num_threads(opts.threads).build_global().ok();
+    }
+    let start = std::time::Instant::now();
+    let film = render::render_ibl(&camera, &scene, &env, &settings);
+    film.save(&opts.out).unwrap();
+    println!(
+        "wrote {} ({}x{}, {} samples per pixel, exposure {}, clamp {:?}, {} sampling, {} threads) in {:.1} s",
+        opts.out, opts.width, opts.height, opts.samples, opts.exposure, opts.clamp,
+        if opts.importance { "importance" } else { "cosine" }, rayon::current_num_threads(), start.elapsed().as_secs_f32()
+    );
 }

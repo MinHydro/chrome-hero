@@ -8,6 +8,31 @@ pub struct Material {
     pub diffuse: Vec3,   // k_d, also used as the ambient color k_a
     pub specular: Vec3,  // k_s (set to Vec3::ZERO for pure Lambert)
     pub shininess: f32,  // p, the Blinn-Phong exponent
+    pub mirror: Vec3,    // tint of the mirror reflection (ZERO = not a mirror)
+    pub transparent: bool, // true = glass: refracts and reflects (diffuse is its tint)
+    pub ior: f32,        // index of refraction, only used when transparent
+}
+
+impl Material {
+    /// The original Blinn-Phong material used for the point-light ("before") images.
+    pub fn phong(diffuse: Vec3, specular: Vec3, shininess: f32) -> Material {
+        Material { diffuse, specular, shininess, mirror: Vec3::ZERO, transparent: false, ior: 1.0 }
+    }
+
+    /// A matte surface: lit only by diffuse light.
+    pub fn matte(albedo: Vec3) -> Material {
+        Material::phong(albedo, Vec3::ZERO, 1.0)
+    }
+
+    /// Polished metal: a slightly dim mirror.
+    pub fn chrome() -> Material {
+        Material { mirror: Vec3::splat(0.95), ..Material::phong(Vec3::ZERO, Vec3::ZERO, 1.0) }
+    }
+
+    /// Clear glass. `tint` multiplies light that passes into the glass (use Vec3::ONE for clear).
+    pub fn glass(ior: f32, tint: Vec3) -> Material {
+        Material { transparent: true, ior, ..Material::phong(tint, Vec3::ZERO, 1.0) }
+    }
 }
 
 const SHADOW_BIAS: f32 = 1e-4;
@@ -52,4 +77,18 @@ pub fn shade_pixel(hit: &HitRecord, ray: &Ray, scene: &Scene) -> Vec3 {
     }
 
     color
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constructors_set_the_right_kind() {
+        assert!(Material::chrome().mirror.max_element() > 0.0);
+        assert!(!Material::chrome().transparent);
+        let g = Material::glass(1.5, Vec3::ONE);
+        assert!(g.transparent && g.ior == 1.5);
+        let m = Material::matte(Vec3::splat(0.5));
+        assert!(!m.transparent && m.mirror == Vec3::ZERO);
+    }
 }
