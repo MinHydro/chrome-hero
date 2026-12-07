@@ -7,7 +7,7 @@ use crate::mesh::{uv_ellipsoid, PolyMesh};
 use crate::objreader;
 use crate::material::Material;
 use crate::plane::Plane;
-use crate::scene::Scene;
+use crate::scene::{PointLight, Scene};
 use crate::shape::Shape;
 use crate::sphere::Sphere;
 use crate::transform::Transform;
@@ -25,6 +25,17 @@ pub fn sphere_scene(aspect: f32) -> (Scene, Camera) {
     (scene, camera)
 }
 
+/// Lights for the "before" image: a bright key light, a dimmer fill, a little ambient light
+/// and a dark background (the same look as the original four renders).
+pub fn add_point_lights(scene: &mut Scene) {
+    scene.lights = vec![
+        PointLight { position: Vec3::new(4.0, 6.0, -3.0), intensity: Vec3::splat(0.85) },
+        PointLight { position: Vec3::new(-4.0, 3.0, -2.0), intensity: Vec3::splat(0.35) },
+    ];
+    scene.ambient = Vec3::splat(0.12);
+    scene.background = Vec3::new(0.05, 0.05, 0.08);
+}
+
 
 /// Material for a helmet part, chosen by its name in the OBJ file (case does not matter):
 /// visor/glass -> red-tinted glass, dome/black -> matte black, anything else (shell) -> chrome.
@@ -33,9 +44,11 @@ pub fn helmet_material(part: &str) -> Material {
     if name.contains("visor") || name.contains("glass") {
         Material::glass(1.5, Vec3::new(1.0, 0.3, 0.25))
     } else if name.contains("dome") || name.contains("black") {
-        Material::matte(Vec3::splat(0.02))
+       Material::matte(Vec3::splat(0.12))
     } else {
-        Material::chrome()
+        //Material::chrome()
+        //Material::matte(Vec3::splat(0.5))
+        Material { mirror: Vec3::new(0.95, 0.75, 0.35), ..Material::chrome() } // gold
     }
 }
 
@@ -74,15 +87,14 @@ pub fn fit_and_place(parts: Vec<PolyMesh>, height: f32, center_x: f32, center_z:
 /// Returns the scene, the camera and the number of triangles.
 pub fn helmet_scene(parts: Vec<PolyMesh>, aspect: f32, use_bvh: bool) -> (Scene, Camera, usize) {
     let mut shapes: Vec<Box<dyn Shape>> =
-        vec![Box::new(Plane::new(Transform::identity(), Material::matte(Vec3::splat(0.55))))];
-    let mut triangles = 0;
+        vec![Box::new(Plane::new(Transform::identity(), Material::matte(Vec3::splat(0.15))))];    let mut triangles = 0;
     for mut part in parts {
         part.use_bvh = use_bvh;
         triangles += part.triangles.len();
         shapes.push(Box::new(part));
     }
     let scene = Scene { shapes, lights: vec![], ambient: Vec3::ZERO, background: Vec3::ZERO };
-    let camera = Camera::new(Vec3::new(0.0, 1.5, -1.6), Vec3::new(0.0, 1.15, -6.0), Vec3::Y, 40.0, aspect);
+    let camera = Camera::new(Vec3::new(3.0, 2.6, -2.8), Vec3::new(0.0, 1.1, -6.0), Vec3::Y, 40.0, aspect);
     (scene, camera, triangles)
 }
 
@@ -112,11 +124,11 @@ mod tests {
 
     #[test]
     fn parts_get_materials_from_their_names() {
-        assert!(helmet_material("Visor_glass").transparent);
-        assert!(helmet_material("GLASS").transparent);
-        let dome = helmet_material("dome");
-        assert!(!dome.transparent && dome.mirror == Vec3::ZERO && dome.diffuse.max_element() < 0.1);
-        for name in ["shell", "body", "Helmet.001"] {
+    assert!(helmet_material("Visor_glass").transparent);
+    assert!(helmet_material("GLASS").transparent);
+    let dome = helmet_material("dome");
+    assert!(!dome.transparent && dome.mirror == Vec3::ZERO && dome.diffuse.max_element() < 0.2);
+    for name in ["shell", "body", "Helmet.001"] {
             assert!(helmet_material(name).mirror.max_element() > 0.0, "{name} should be chrome");
         }
     }
@@ -159,6 +171,13 @@ mod tests {
     fn missing_model_file_gives_a_clear_error() {
         let err = obj_helmet_scene("assets/helmet/nope.obj", 0.0, 1.0, true).err().unwrap();
         assert!(err.contains("nope.obj"), "{err}");
+    }
+
+        #[test]
+    fn point_light_mode_adds_two_lights() {
+        let (mut scene, _) = sphere_scene(1.5);
+        add_point_lights(&mut scene);
+        assert_eq!(scene.lights.len(), 2);
     }
 }
 

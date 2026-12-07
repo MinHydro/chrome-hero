@@ -25,6 +25,7 @@ pub struct IblOptions {
     pub bvh: bool,             // false = test every triangle (for timing comparisons)
     pub importance: bool,      // true = aim extra rays at the bright parts of the sky
     pub threads: usize,        // 0 = use every core
+    pub points: bool,          // true = point lights + Blinn-Phong (the "before" image)
 }
 
 impl Default for IblOptions {
@@ -44,6 +45,7 @@ impl Default for IblOptions {
             bvh: true,
             importance: false,
             threads: 0,
+            points: false,
         }
     }
 }
@@ -92,6 +94,13 @@ impl IblOptions {
                             "on" => true,
                             "off" => false,
                             _ => return Err("--bvh must be 'on' or 'off'".to_string()),
+                        }
+                    }
+                    "lighting" => {
+                        o.points = match val.as_str() {
+                            "hdr" => false,
+                            "points" => true,
+                            _ => return Err("--lighting must be 'hdr' or 'points'".to_string()),
                         }
                     }
                     _ => return Err(format!("unknown option --{key}")),
@@ -177,6 +186,14 @@ mod tests {
         let d = IblOptions::parse(&[]).unwrap();
         assert!(!d.importance && d.threads == 0);
         assert!(IblOptions::parse(&words("--sampling both")).unwrap_err().contains("'cosine' or 'importance'"));
+    }
+
+    #[test]
+    fn lighting_option() {
+        assert!(IblOptions::parse(&words("--lighting points")).unwrap().points);
+        assert!(!IblOptions::parse(&words("--lighting hdr")).unwrap().points);
+        assert!(!IblOptions::parse(&[]).unwrap().points);
+        assert!(IblOptions::parse(&words("--lighting lamp")).unwrap_err().contains("'hdr' or 'points'"));
     }
 }
 
