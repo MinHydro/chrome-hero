@@ -22,6 +22,7 @@ impl ObjData {
             .collect()
     }
 
+    #[cfg(test)]
     pub fn triangle_count(&self) -> usize {
         self.parts.iter().map(|(_, t)| t.len()).sum()
     }
@@ -94,6 +95,7 @@ pub fn read_obj_file(path: &str) -> Result<ObjData, String> {
 }
 
 /// The whole file as one mesh with one material (parts are merged).
+#[cfg(test)]
 pub fn load_obj(path: &str, material: Material) -> Result<PolyMesh, String> {
     let data = read_obj_file(path)?;
     let triangles = data.parts.into_iter().flat_map(|(_, t)| t).collect();

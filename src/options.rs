@@ -25,6 +25,7 @@ pub struct IblOptions {
     pub bvh: bool,             // false = test every triangle (for timing comparisons)
     pub importance: bool,      // true = aim extra rays at the bright parts of the sky
     pub threads: usize,        // 0 = use every core
+    pub glass_ball: bool,      // true = add a clear glass ball next to the helmet
     pub points: bool,          // true = point lights + Blinn-Phong (the "before" image)
 }
 
@@ -43,8 +44,9 @@ impl Default for IblOptions {
             model: None,
             model_yaw_deg: 0.0,
             bvh: true,
-            importance: false,
+            importance: true,
             threads: 0,
+            glass_ball: false,
             points: false,
         }
     }
@@ -89,6 +91,13 @@ impl IblOptions {
                         }
                     }
                     "threads" => o.threads = num(key, val)?,
+                    "glass-ball" => {
+                        o.glass_ball = match val.as_str() {
+                            "on" => true,
+                            "off" => false,
+                            _ => return Err("--glass-ball must be 'on' or 'off'".to_string()),
+                        }
+                    }
                     "bvh" => {
                         o.bvh = match val.as_str() {
                             "on" => true,
@@ -184,7 +193,8 @@ mod tests {
         assert!(o.importance);
         assert_eq!(o.threads, 4);
         let d = IblOptions::parse(&[]).unwrap();
-        assert!(!d.importance && d.threads == 0);
+        assert!(d.importance && d.threads == 0); // importance sampling is the default
+        assert!(!IblOptions::parse(&words("--sampling cosine")).unwrap().importance);
         assert!(IblOptions::parse(&words("--sampling both")).unwrap_err().contains("'cosine' or 'importance'"));
     }
 
@@ -195,5 +205,11 @@ mod tests {
         assert!(!IblOptions::parse(&[]).unwrap().points);
         assert!(IblOptions::parse(&words("--lighting lamp")).unwrap_err().contains("'hdr' or 'points'"));
     }
-}
 
+    #[test]
+    fn glass_ball_option() {
+        assert!(!IblOptions::parse(&[]).unwrap().glass_ball);
+        assert!(IblOptions::parse(&words("--glass-ball on")).unwrap().glass_ball);
+        assert!(IblOptions::parse(&words("--glass-ball yes")).unwrap_err().contains("'on' or 'off'"));
+    }
+}

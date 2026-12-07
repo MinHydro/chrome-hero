@@ -22,6 +22,11 @@ impl Camera {
         Camera { origin: eye, forward, right, up, half_height, half_width }
     }
 
+    #[cfg(test)]
+    pub fn origin(&self) -> Vec3 {
+        self.origin
+    }
+
     pub fn get_ray(&self, s: f32, t: f32) -> Ray {
         let direction = self.forward
             + self.right * (s * self.half_width)

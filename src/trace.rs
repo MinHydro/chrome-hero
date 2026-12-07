@@ -23,6 +23,7 @@ pub const MAX_DEPTH: u32 = 8;
 const T_MIN: f32 = 1e-4; // ignore hits closer than this, so a ray does not re-hit the surface it left
 
 /// Plain tracing: diffuse surfaces gather light only by a random cosine-weighted bounce.
+#[cfg(test)]
 pub fn trace(ray: &Ray, scene: &Scene, env: &EnvMap, rng: &mut Rng, depth: u32) -> Vec3 {
     trace_with(ray, scene, env, None, rng, depth, None)
 }

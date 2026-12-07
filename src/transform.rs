@@ -5,7 +5,6 @@ pub struct Transform {
     pub translate: Vec3,
     pub rotation: Quat,
     pub scale: Vec3,
-    to_world: Mat4,
     to_local: Mat4,
 }
 
@@ -18,7 +17,6 @@ impl Transform {
             translate,
             rotation,
             scale,
-            to_world,
             to_local: to_world.inverse(),
         }
     }
