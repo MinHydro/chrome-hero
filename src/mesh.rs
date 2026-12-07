@@ -1,4 +1,5 @@
-use glam::Vec3;
+use glam::{Mat4, Vec3};
+use crate::bvh::Bvh;
 use crate::material::Material;
 use crate::ray::Ray;
 use crate::shape::{HitRecord, Shape};
@@ -15,6 +16,7 @@ pub struct Triangle {
 impl Triangle {
     /// Returns (t, [u, v, w]) if the ray hits this triangle within [t_min, t_max].
     /// u, v, w are the barycentric weights of the three corners.
+    /// Hits from behind count too (the shading code flips the normal toward the viewer).
     pub fn hit(&self, mesh: &PolyMesh, ray: &Ray, t_min: f32, t_max: f32) -> Option<(f32, [f32; 3])> {
         let a = mesh.vertices[self.v[0]];
         let b = mesh.vertices[self.v[1]];
@@ -23,7 +25,14 @@ impl Triangle {
         // Step 1: intersect the ray with the triangle's plane.
         let e1 = b - a;
         let e2 = c - a;
-        let n = e1.cross(e2);
+        let cross = e1.cross(e2);
+        // Degenerate triangle (zero area, or all three corners on one line): nothing to hit.
+        // |cross|^2 = |e1|^2 |e2|^2 sin^2(angle), so this compares sin(angle) with 1e-6.
+        if cross.length_squared() <= 1e-12 * e1.length_squared() * e2.length_squared() {
+            return None;
+        }
+        // A unit normal, so the "parallel" test does not depend on how big the triangle is.
+        let n = cross.normalize();
         let denom = n.dot(ray.direction());
         if denom.abs() < EPS {
             return None; // ray is parallel to the plane
@@ -53,6 +62,14 @@ impl Triangle {
         }
         Some((t, [u, v, w]))
     }
+
+    /// The corners of the box that just contains this triangle.
+    pub fn bounds(&self, mesh: &PolyMesh) -> (Vec3, Vec3) {
+        let a = mesh.vertices[self.v[0]];
+        let b = mesh.vertices[self.v[1]];
+        let c = mesh.vertices[self.v[2]];
+        (a.min(b).min(c), a.max(b).max(c))
+    }
 }
 
 pub struct PolyMesh {
@@ -60,12 +77,45 @@ pub struct PolyMesh {
     pub normals: Vec<Vec3>,
     pub triangles: Vec<Triangle>,
     pub material: Material,
+    pub bvh: Bvh,
+    /// true: search with the BVH. false: test every triangle (used for checks and timing).
+    pub use_bvh: bool,
 }
 
-impl Shape for PolyMesh {
-    fn hit(&self, ray: &Ray, t_min: f32, t_max: f32) -> Option<HitRecord> {
-        // Linear search: test every triangle, keep the closest.
-        let mut best: Option<(f32, Triangle, [f32; 3])> = None;
+impl PolyMesh {
+    /// Builds the mesh and its BVH.
+    pub fn new(vertices: Vec<Vec3>, normals: Vec<Vec3>, triangles: Vec<Triangle>, material: Material) -> PolyMesh {
+        let mut mesh = PolyMesh { vertices, normals, triangles, material, bvh: Bvh::build(&[]), use_bvh: true };
+        let boxes: Vec<(Vec3, Vec3)> = mesh.triangles.iter().map(|t| t.bounds(&mesh)).collect();
+        mesh.bvh = Bvh::build(&boxes);
+        mesh
+    }
+
+    /// The box around the whole mesh: (min corner, max corner).
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        let mut lo = Vec3::splat(f32::INFINITY);
+        let mut hi = Vec3::splat(f32::NEG_INFINITY);
+        for v in &self.vertices {
+            lo = lo.min(*v);
+            hi = hi.max(*v);
+        }
+        (lo, hi)
+    }
+
+    /// Move, rotate or scale the mesh. Positions use the matrix; normals use its
+    /// inverse-transpose so they stay perpendicular to the surface (same idea as Transform).
+    pub fn transformed(self, m: &Mat4) -> PolyMesh {
+        let normal_matrix = m.inverse().transpose();
+        let vertices = self.vertices.iter().map(|v| m.transform_point3(*v)).collect();
+        let normals = self.normals.iter().map(|n| normal_matrix.transform_vector3(*n).normalize()).collect();
+        let mut out = PolyMesh::new(vertices, normals, self.triangles, self.material);
+        out.use_bvh = self.use_bvh;
+        out
+    }
+
+    /// Linear search: test every triangle, keep the closest.
+    fn closest_brute_force(&self, ray: &Ray, t_min: f32, t_max: f32) -> Option<(f32, Triangle, [f32; 3])> {
+        let mut best = None;
         let mut closest_t = t_max;
         for tri in &self.triangles {
             if let Some((t, bary)) = tri.hit(self, ray, t_min, closest_t) {
@@ -73,16 +123,36 @@ impl Shape for PolyMesh {
                 best = Some((t, *tri, bary));
             }
         }
+        best
+    }
 
-        // `?` returns None early if nothing was hit.
-        let (t, tri, [u, v, w]) = best?;
+    /// The same answer as `hit`, found the slow way. Tests compare the two.
+    pub fn hit_brute_force(&self, ray: &Ray, t_min: f32, t_max: f32) -> Option<HitRecord> {
+        let best = self.closest_brute_force(ray, t_min, t_max)?;
+        Some(self.record(ray, best))
+    }
 
+    fn record(&self, ray: &Ray, best: (f32, Triangle, [f32; 3])) -> HitRecord {
+        let (t, tri, [u, v, w]) = best;
         // Interpolate the three corner normals using the barycentric weights.
         let n = self.normals[tri.n[0]] * u
               + self.normals[tri.n[1]] * v
               + self.normals[tri.n[2]] * w;
+        HitRecord::new(ray, t, n.normalize(), self.material)
+    }
+}
 
-        Some(HitRecord::new(ray, t, n.normalize(), self.material))
+impl Shape for PolyMesh {
+    fn hit(&self, ray: &Ray, t_min: f32, t_max: f32) -> Option<HitRecord> {
+        let best = if self.use_bvh {
+            self.bvh
+                .closest_hit(ray, t_min, t_max, |i, closest| self.triangles[i].hit(self, ray, t_min, closest))
+                .map(|(i, t, bary)| (t, self.triangles[i], bary))
+        } else {
+            self.closest_brute_force(ray, t_min, t_max)
+        };
+        // `?` returns None early if nothing was hit.
+        Some(self.record(ray, best?))
     }
 }
 
@@ -96,7 +166,7 @@ pub fn flat_mesh(vertices: Vec<Vec3>, faces: &[[usize; 3]], material: Material) 
         let i = normals.len() - 1;
         triangles.push(Triangle { v: *f, n: [i, i, i] });
     }
-    PolyMesh { vertices, normals, triangles, material }
+    PolyMesh::new(vertices, normals, triangles, material)
 }
 
 /// Smooth shading: each vertex gets the average of the face normals touching it,
@@ -118,7 +188,40 @@ pub fn smooth_mesh(vertices: Vec<Vec3>, faces: &[[usize; 3]], material: Material
         .iter()
         .map(|f| Triangle { v: *f, n: *f }) // corner normals index the same vertices
         .collect();
-    PolyMesh { vertices, normals, triangles, material }
+    PolyMesh::new(vertices, normals, triangles, material)
+}
+
+/// A closed, smooth ellipsoid made of triangles (a UV sphere stretched by `radii`).
+/// Normals point outward, so glass can tell entering from leaving.
+pub fn uv_ellipsoid(center: Vec3, radii: Vec3, rings: usize, segments: usize, material: Material) -> PolyMesh {
+    assert!(rings >= 2 && segments >= 3);
+    let mut vertices = Vec::new();
+    let mut normals = Vec::new();
+    for i in 0..=rings {
+        let theta = std::f32::consts::PI * i as f32 / rings as f32; // 0 at the top pole
+        for j in 0..segments {
+            let phi = std::f32::consts::TAU * j as f32 / segments as f32;
+            let unit = Vec3::new(theta.sin() * phi.sin(), theta.cos(), theta.sin() * phi.cos());
+            vertices.push(center + unit * radii);
+            normals.push((unit / radii).normalize()); // ellipsoid normal = gradient of x^2/a^2 + ...
+        }
+    }
+    let at = |i: usize, j: usize| i * segments + (j % segments);
+    let mut triangles = Vec::new();
+    let mut add = |a: usize, b: usize, c: usize| triangles.push(Triangle { v: [a, b, c], n: [a, b, c] });
+    for i in 0..rings {
+        for j in 0..segments {
+            if i == 0 {
+                add(at(0, j), at(1, j), at(1, j + 1)); // top row: one triangle per segment
+            } else if i == rings - 1 {
+                add(at(i, j), at(i + 1, j), at(i, j + 1)); // bottom row
+            } else {
+                add(at(i, j), at(i + 1, j), at(i + 1, j + 1));
+                add(at(i, j), at(i + 1, j + 1), at(i, j + 1));
+            }
+        }
+    }
+    PolyMesh::new(vertices, normals, triangles, material)
 }
 
 /// Step 3a: hardcoded pyramid with hard edges.
@@ -152,4 +255,142 @@ pub fn test_smooth_strip(material: Material) -> PolyMesh {
         [1, 2, 5], [1, 5, 4],
     ];
     smooth_mesh(vertices, &faces, material)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sampling::Rng;
+
+    fn mat() -> Material {
+        Material::matte(Vec3::splat(0.5))
+    }
+
+    fn single_triangle(a: Vec3, b: Vec3, c: Vec3) -> PolyMesh {
+        flat_mesh_unchecked(vec![a, b, c])
+    }
+
+    // flat_mesh normalizes a cross product, which is NaN for a degenerate triangle,
+    // so build the degenerate cases by hand with a dummy normal.
+    fn flat_mesh_unchecked(vertices: Vec<Vec3>) -> PolyMesh {
+        PolyMesh::new(vertices, vec![Vec3::Z], vec![Triangle { v: [0, 1, 2], n: [0, 0, 0] }], mat())
+    }
+
+    #[test]
+    fn head_on_ray_hits_the_triangle() {
+        let m = single_triangle(Vec3::new(-1.0, -1.0, -5.0), Vec3::new(1.0, -1.0, -5.0), Vec3::new(0.0, 1.0, -5.0));
+        let hit = m.hit(&Ray::new(Vec3::ZERO, -Vec3::Z), 1e-4, f32::INFINITY).unwrap();
+        assert!((hit.t - 5.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn ray_that_misses_the_triangle_gets_none() {
+        let m = single_triangle(Vec3::new(-1.0, -1.0, -5.0), Vec3::new(1.0, -1.0, -5.0), Vec3::new(0.0, 1.0, -5.0));
+        assert!(m.hit(&Ray::new(Vec3::new(3.0, 0.0, 0.0), -Vec3::Z), 1e-4, f32::INFINITY).is_none());
+    }
+
+    #[test]
+    fn back_face_is_hit_and_normal_is_flipped_toward_the_ray() {
+        let m = single_triangle(Vec3::new(-1.0, -1.0, -5.0), Vec3::new(1.0, -1.0, -5.0), Vec3::new(0.0, 1.0, -5.0));
+        // Seen from the other side (camera behind the triangle, looking toward +Z).
+        let ray = Ray::new(Vec3::new(0.0, 0.0, -10.0), Vec3::Z);
+        let hit = m.hit(&ray, 1e-4, f32::INFINITY).unwrap();
+        assert!(hit.normal.dot(ray.direction()) < 0.0);
+    }
+
+    #[test]
+    fn degenerate_triangles_are_skipped_not_nan() {
+        // Three corners on one line, and two corners identical.
+        let line = flat_mesh_unchecked(vec![Vec3::new(0.0, 0.0, -5.0), Vec3::new(1.0, 0.0, -5.0), Vec3::new(2.0, 0.0, -5.0)]);
+        let same = flat_mesh_unchecked(vec![Vec3::new(0.0, 0.0, -5.0), Vec3::new(0.0, 0.0, -5.0), Vec3::new(1.0, 1.0, -5.0)]);
+        let ray = Ray::new(Vec3::new(1.0, 0.0, 0.0), -Vec3::Z);
+        assert!(line.hit(&ray, 1e-4, f32::INFINITY).is_none());
+        assert!(same.hit(&ray, 1e-4, f32::INFINITY).is_none());
+    }
+
+    #[test]
+    fn tiny_triangles_are_still_hit() {
+        // Triangle edges of 1 millimeter: an unnormalized parallel test would wrongly reject this.
+        let s = 1e-3;
+        let m = single_triangle(Vec3::new(-s, -s, -5.0), Vec3::new(s, -s, -5.0), Vec3::new(0.0, s, -5.0));
+        assert!(m.hit(&Ray::new(Vec3::ZERO, -Vec3::Z), 1e-4, f32::INFINITY).is_some());
+    }
+
+    #[test]
+    fn ray_parallel_to_the_triangle_misses() {
+        let m = single_triangle(Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 0.0, -1.0), Vec3::new(0.0, 0.0, -3.0));
+        assert!(m.hit(&Ray::new(Vec3::new(0.0, 1.0, 0.0), -Vec3::Z), 1e-4, f32::INFINITY).is_none());
+    }
+
+    #[test]
+    fn ellipsoid_is_closed_and_normals_point_outward() {
+        let center = Vec3::new(1.0, 2.0, -3.0);
+        let e = uv_ellipsoid(center, Vec3::new(1.0, 2.0, 0.5), 16, 24, mat());
+        for t in &e.triangles {
+            for k in 0..3 {
+                let outward = (e.vertices[t.v[k]] - center).normalize();
+                assert!(e.normals[t.n[k]].dot(outward) > 0.0);
+            }
+        }
+        // From the inside, every direction leaves through the surface (no holes).
+        let mut rng = Rng::new(4);
+        for _ in 0..500 {
+            let d = crate::sampling::cosine_direction(Vec3::Y, &mut rng) * if rng.next_f32() < 0.5 { 1.0 } else { -1.0 };
+            let hit = e.hit(&Ray::new(center, d), 1e-4, f32::INFINITY);
+            assert!(hit.is_some(), "hole in the surface toward {d:?}");
+            assert!(!hit.unwrap().front_face, "a ray leaving the inside must be a back face");
+        }
+    }
+
+    fn random_triangle_soup(count: usize, seed: u64) -> PolyMesh {
+        let mut rng = Rng::new(seed);
+        let mut vertices = Vec::new();
+        let mut triangles = Vec::new();
+        let mut normals = Vec::new();
+        for i in 0..count {
+            let base = Vec3::new(rng.next_f32() * 10.0 - 5.0, rng.next_f32() * 10.0 - 5.0, -rng.next_f32() * 10.0 - 2.0);
+            let mut corner = || base + Vec3::new(rng.next_f32(), rng.next_f32(), rng.next_f32()) - Vec3::splat(0.5);
+            vertices.extend([corner(), corner(), corner()]);
+            let a = vertices[3 * i];
+            let n = (vertices[3 * i + 1] - a).cross(vertices[3 * i + 2] - a);
+            normals.push(if n.length_squared() > 1e-12 { n.normalize() } else { Vec3::Z });
+            triangles.push(Triangle { v: [3 * i, 3 * i + 1, 3 * i + 2], n: [i, i, i] });
+        }
+        PolyMesh::new(vertices, normals, triangles, mat())
+    }
+
+    #[test]
+    fn bvh_gives_the_same_answer_as_testing_every_triangle() {
+        let mut meshes = vec![random_triangle_soup(600, 21), uv_ellipsoid(Vec3::new(0.0, 0.0, -6.0), Vec3::new(1.5, 2.0, 1.0), 24, 40, mat())];
+        meshes.push(test_pyramid(mat()));
+        let mut rng = Rng::new(77);
+        for mesh in &meshes {
+            let mut hits = 0;
+            for _ in 0..3000 {
+                let origin = Vec3::new(rng.next_f32() * 6.0 - 3.0, rng.next_f32() * 6.0 - 3.0, 2.0);
+                let target = Vec3::new(rng.next_f32() * 8.0 - 4.0, rng.next_f32() * 8.0 - 4.0, -6.0);
+                let ray = Ray::new(origin, (target - origin).normalize());
+                let fast = mesh.hit(&ray, 1e-4, f32::INFINITY);
+                let slow = mesh.hit_brute_force(&ray, 1e-4, f32::INFINITY);
+                assert_eq!(fast.is_some(), slow.is_some(), "BVH and brute force disagree on a hit");
+                if let (Some(f), Some(s)) = (fast, slow) {
+                    hits += 1;
+                    assert!((f.t - s.t).abs() < 1e-4, "t differs: {} vs {}", f.t, s.t);
+                }
+            }
+            assert!(hits > 100, "test rays barely hit anything ({hits}), the test would prove nothing");
+        }
+    }
+
+    #[test]
+    fn transformed_mesh_moves_and_scales() {
+        let e = uv_ellipsoid(Vec3::ZERO, Vec3::ONE, 12, 16, mat());
+        let m = Mat4::from_scale_rotation_translation(Vec3::splat(2.0), glam::Quat::IDENTITY, Vec3::new(0.0, 5.0, 0.0));
+        let moved = e.transformed(&m);
+        let (lo, hi) = moved.bounds();
+        assert!((hi.y - 7.0).abs() < 1e-3 && (lo.y - 3.0).abs() < 1e-3, "{lo:?} {hi:?}");
+        // The BVH was rebuilt for the new position: a ray from above hits the new top.
+        let hit = moved.hit(&Ray::new(Vec3::new(0.0, 10.0, 0.0), -Vec3::Y), 1e-4, f32::INFINITY).unwrap();
+        assert!((hit.t - 3.0).abs() < 0.05, "t = {}", hit.t);
+    }
 }

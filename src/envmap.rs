@@ -80,6 +80,7 @@ impl EnvMap {
         EnvMap::from_pixels(w, h, pixels)
     }
 
+    pub fn rotation(&self) -> f32 { self.rotation }
     pub fn width(&self) -> usize { self.width }
     pub fn height(&self) -> usize { self.height }
     pub fn pixel(&self, x: usize, y: usize) -> Vec3 { self.pixels[y * self.width + x] }
