@@ -16,6 +16,7 @@ mod envsampler;
 mod objreader;
 mod refract;
 mod sampling;
+mod texture;
 mod tonemap;
 mod trace;
 mod scenes;
@@ -174,6 +175,12 @@ fn run_ibl(args: &[String]) {
             return;
         }
     };
+        // Make the output folder first, so a long render is not lost to a missing folder.
+    if let Some(dir) = std::path::Path::new(&opts.out).parent() {
+        if !dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(dir).ok();
+        }
+    }
     let env = match envmap::EnvMap::load(&opts.hdr_path) {
         Ok(m) => m.with_rotation(opts.yaw_deg.to_radians()),
         Err(e) => {
@@ -188,9 +195,14 @@ fn run_ibl(args: &[String]) {
             Ok((scene, camera, 0))
         }
         options::SceneName::Placeholder => Ok(scenes::placeholder_helmet_scene(aspect, opts.bvh)),
-        options::SceneName::Helmet => {
-            scenes::obj_helmet_scene(opts.model.as_deref().unwrap(), opts.model_yaw_deg, aspect, opts.bvh)
-        }
+        options::SceneName::Helmet => scenes::obj_helmet_scene(
+            opts.model.as_deref().unwrap(),
+            opts.albedo.as_deref(),
+            opts.metalness.as_deref(),
+            opts.model_yaw_deg,
+            aspect,
+            opts.bvh,
+        ),
     };
     let (mut scene, camera, triangles) = match built {
         Ok(b) => b,
@@ -199,6 +211,9 @@ fn run_ibl(args: &[String]) {
             return;
         }
     };
+    if !opts.floor && triangles > 0 && !opts.points {
+        scenes::remove_floor(&mut scene);
+    }
     if opts.glass_ball && triangles > 0 {
         scenes::add_glass_ball(&mut scene);
     }

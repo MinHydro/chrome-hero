@@ -1,8 +1,10 @@
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
+use std::sync::Arc;
 use crate::bvh::Bvh;
 use crate::material::Material;
 use crate::ray::Ray;
 use crate::shape::{HitRecord, Shape};
+use crate::texture::Texture;
 
 const EPS: f32 = 1e-6;
 
@@ -80,12 +82,18 @@ pub struct PolyMesh {
     pub bvh: Bvh,
     /// true: search with the BVH. false: test every triangle (used for checks and timing).
     pub use_bvh: bool,
+    /// Texture coordinates of each triangle's three corners (empty = the mesh has none).
+    pub uvs: Vec<[Vec2; 3]>,
+    /// Optional texture maps. With uvs and an albedo map, each hit takes its color from the picture.
+    pub albedo: Option<Arc<Texture>>,
+    pub metalness: Option<Arc<Texture>>,
 }
 
 impl PolyMesh {
     /// Builds the mesh and its BVH.
     pub fn new(vertices: Vec<Vec3>, normals: Vec<Vec3>, triangles: Vec<Triangle>, material: Material) -> PolyMesh {
-        let mut mesh = PolyMesh { vertices, normals, triangles, material, bvh: Bvh::build(&[]), use_bvh: true };
+        let mut mesh = PolyMesh { vertices, normals, triangles, material, bvh: Bvh::build(&[]), use_bvh: true,
+                                  uvs: Vec::new(), albedo: None, metalness: None };
         let boxes: Vec<(Vec3, Vec3)> = mesh.triangles.iter().map(|t| t.bounds(&mesh)).collect();
         mesh.bvh = Bvh::build(&boxes);
         mesh
@@ -110,17 +118,20 @@ impl PolyMesh {
         let normals = self.normals.iter().map(|n| normal_matrix.transform_vector3(*n).normalize()).collect();
         let mut out = PolyMesh::new(vertices, normals, self.triangles, self.material);
         out.use_bvh = self.use_bvh;
+        out.uvs = self.uvs;
+        out.albedo = self.albedo;
+        out.metalness = self.metalness;
         out
     }
 
-    /// Linear search: test every triangle, keep the closest.
-    fn closest_brute_force(&self, ray: &Ray, t_min: f32, t_max: f32) -> Option<(f32, Triangle, [f32; 3])> {
+    /// Linear search: test every triangle, keep the closest. Returns (t, triangle index, barycentric weights).
+    fn closest_brute_force(&self, ray: &Ray, t_min: f32, t_max: f32) -> Option<(f32, usize, [f32; 3])> {
         let mut best = None;
         let mut closest_t = t_max;
-        for tri in &self.triangles {
+        for (i, tri) in self.triangles.iter().enumerate() {
             if let Some((t, bary)) = tri.hit(self, ray, t_min, closest_t) {
                 closest_t = t;
-                best = Some((t, *tri, bary));
+                best = Some((t, i, bary));
             }
         }
         best
@@ -133,13 +144,28 @@ impl PolyMesh {
         Some(self.record(ray, best))
     }
 
-    fn record(&self, ray: &Ray, best: (f32, Triangle, [f32; 3])) -> HitRecord {
-        let (t, tri, [u, v, w]) = best;
+    fn record(&self, ray: &Ray, best: (f32, usize, [f32; 3])) -> HitRecord {
+        let (t, i, [u, v, w]) = best;
+        let tri = self.triangles[i];
         // Interpolate the three corner normals using the barycentric weights.
         let n = self.normals[tri.n[0]] * u
               + self.normals[tri.n[1]] * v
               + self.normals[tri.n[2]] * w;
-        HitRecord::new(ray, t, n.normalize(), self.material)
+        HitRecord::new(ray, t, n.normalize(), self.surface_material(i, [u, v, w]))
+    }
+
+    /// The mesh's own material, or one read from the texture maps at the hit's (u, v).
+    fn surface_material(&self, tri_index: usize, bary: [f32; 3]) -> Material {
+        let (Some(albedo), Some(uv)) = (&self.albedo, self.uvs.get(tri_index)) else {
+            return self.material;
+        };
+        let p = uv[0] * bary[0] + uv[1] * bary[1] + uv[2] * bary[2]; // interpolate (u, v) like the normals
+        let color = albedo.sample(p.x, p.y);
+        let metal = match &self.metalness {
+            Some(m) => m.sample(p.x, p.y).x,
+            None => 0.0,
+        };
+        Material::textured(color, metal)
     }
 }
 
@@ -148,7 +174,7 @@ impl Shape for PolyMesh {
         let best = if self.use_bvh {
             self.bvh
                 .closest_hit(ray, t_min, t_max, |i, closest| self.triangles[i].hit(self, ray, t_min, closest))
-                .map(|(i, t, bary)| (t, self.triangles[i], bary))
+                .map(|(i, t, bary)| (t, i, bary))
         } else {
             self.closest_brute_force(ray, t_min, t_max)
         };
@@ -397,5 +423,28 @@ mod tests {
         // The BVH was rebuilt for the new position: a ray from above hits the new top.
         let hit = moved.hit(&Ray::new(Vec3::new(0.0, 10.0, 0.0), -Vec3::Y), 1e-4, f32::INFINITY).unwrap();
         assert!((hit.t - 3.0).abs() < 0.05, "t = {}", hit.t);
+    }
+
+    #[test]
+    fn textured_mesh_reads_color_from_its_uvs() {
+        // All three corners have uv (0.25, 0.75), the top-left texel of the 2x2 picture (red).
+        let mut m = single_triangle(Vec3::new(-1.0, -1.0, -5.0), Vec3::new(1.0, -1.0, -5.0), Vec3::new(0.0, 1.0, -5.0));
+        let uv = Vec2::new(0.25, 0.75);
+        m.uvs = vec![[uv, uv, uv]];
+        m.albedo = Some(Arc::new(Texture::from_pixels(2, 2, vec![[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]], false)));
+        m.metalness = Some(Arc::new(Texture::from_pixels(1, 1, vec![[255, 255, 255]], false)));
+        let hit = m.hit(&Ray::new(Vec3::ZERO, -Vec3::Z), 1e-4, f32::INFINITY).unwrap();
+        assert!((hit.material.diffuse - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-4);
+        assert!((hit.material.metalness - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn transform_keeps_the_texture_data() {
+        let mut m = single_triangle(Vec3::new(-1.0, -1.0, -5.0), Vec3::new(1.0, -1.0, -5.0), Vec3::new(0.0, 1.0, -5.0));
+        m.uvs = vec![[Vec2::ZERO, Vec2::X, Vec2::Y]];
+        m.albedo = Some(Arc::new(Texture::from_pixels(1, 1, vec![[255, 255, 255]], false)));
+        let moved = m.transformed(&Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0)));
+        assert_eq!(moved.uvs.len(), 1);
+        assert!(moved.albedo.is_some() && moved.metalness.is_none());
     }
 }

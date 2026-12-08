@@ -11,12 +11,13 @@ pub struct Material {
     pub mirror: Vec3,    // tint of the mirror reflection (ZERO = not a mirror)
     pub transparent: bool, // true = glass: refracts and reflects (diffuse is its tint)
     pub ior: f32,        // index of refraction, only used when transparent
+    pub metalness: f32,  // 0 = plain matte; 1 = metal (a mirror tinted by `diffuse`); in between = random mix
 }
 
 impl Material {
     /// The original Blinn-Phong material used for the point-light ("before") images.
     pub fn phong(diffuse: Vec3, specular: Vec3, shininess: f32) -> Material {
-        Material { diffuse, specular, shininess, mirror: Vec3::ZERO, transparent: false, ior: 1.0 }
+        Material { diffuse, specular, shininess, mirror: Vec3::ZERO, transparent: false, ior: 1.0, metalness: 0.0 }
     }
 
     /// A matte surface: lit only by diffuse light.
@@ -27,6 +28,12 @@ impl Material {
     /// Polished metal: a slightly dim mirror.
     pub fn chrome() -> Material {
         Material { mirror: Vec3::splat(0.95), ..Material::phong(Vec3::ZERO, Vec3::ZERO, 1.0) }
+    }
+
+    /// A surface read from texture maps: `albedo` is the color, `metalness` (0..1) says how
+    /// much of it is metal instead of matte.
+    pub fn textured(albedo: Vec3, metalness: f32) -> Material {
+        Material { metalness, ..Material::phong(albedo, Vec3::ZERO, 1.0) }
     }
 
     /// Clear glass. `tint` multiplies light that passes into the glass (use Vec3::ONE for clear).
@@ -90,5 +97,13 @@ mod tests {
         assert!(g.transparent && g.ior == 1.5);
         let m = Material::matte(Vec3::splat(0.5));
         assert!(!m.transparent && m.mirror == Vec3::ZERO);
+    }
+
+    #[test]
+    fn textured_material_is_matte_with_a_metalness() {
+        let m = Material::textured(Vec3::new(0.2, 0.4, 0.6), 0.7);
+        assert!(!m.transparent && m.mirror == Vec3::ZERO);
+        assert_eq!((m.diffuse, m.metalness), (Vec3::new(0.2, 0.4, 0.6), 0.7));
+        assert_eq!(Material::chrome().metalness, 0.0);
     }
 }

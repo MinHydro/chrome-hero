@@ -10,6 +10,8 @@ use crate::plane::Plane;
 use crate::scene::{PointLight, Scene};
 use crate::shape::Shape;
 use crate::sphere::Sphere;
+use crate::texture::Texture;
+use std::sync::Arc;
 use crate::transform::Transform;
 
 /// The fallback scene: a matte red ball, a chrome ball and a glass ball on a gray floor.
@@ -108,17 +110,51 @@ pub fn helmet_scene(parts: Vec<PolyMesh>, aspect: f32, use_bvh: bool) -> (Scene,
     (scene, camera, triangles)
 }
 
+/// Take the gray floor out of a helmet scene, so rays that miss the helmet see the HDR map
+/// (sky and ground) instead. The floor is always the first shape (see `helmet_scene`).
+pub fn remove_floor(scene: &mut Scene) {
+    scene.shapes.remove(0);
+}
+
 pub fn placeholder_helmet_scene(aspect: f32, use_bvh: bool) -> (Scene, Camera, usize) {
     helmet_scene(fit_and_place(placeholder_helmet_parts(), 2.4, 0.0, -6.0, 0.0), aspect, use_bvh)
 }
 
-/// The real model. `yaw_deg` turns it to face the camera (try 0, then 180 if you see its back).
-pub fn obj_helmet_scene(path: &str, yaw_deg: f32, aspect: f32, use_bvh: bool) -> Result<(Scene, Camera, usize), String> {
+/// Attach texture maps to every part that has texture coordinates. The albedo (color) map is
+/// gamma encoded; the metalness map is plain data. Parts without UVs keep their named material.
+pub fn apply_textures(parts: &mut [PolyMesh], albedo: &str, metalness: Option<&str>) -> Result<(), String> {
+    let albedo = Arc::new(Texture::load(albedo, true)?);
+    let metal = match metalness {
+        Some(p) => Some(Arc::new(Texture::load(p, false)?)),
+        None => None,
+    };
+    for part in parts.iter_mut() {
+        if !part.uvs.is_empty() {
+            part.albedo = Some(albedo.clone());
+            part.metalness = metal.clone();
+        }
+    }
+    Ok(())
+}
+
+/// The real model, optionally with texture maps (color and metalness) placed by its UV
+/// coordinates. `yaw_deg` turns it to face the camera (try 0, then 180 if you see its back).
+pub fn obj_helmet_scene(
+    path: &str,
+    albedo: Option<&str>,
+    metalness: Option<&str>,
+    yaw_deg: f32,
+    aspect: f32,
+    use_bvh: bool,
+) -> Result<(Scene, Camera, usize), String> {
     let data = objreader::read_obj_file(path)?;
     if data.parts.is_empty() {
         return Err(format!("{path} has no triangles"));
     }
-    let parts = data.into_meshes(helmet_material);
+    let mut parts = data.into_meshes(helmet_material);
+    if let Some(a) = albedo {
+        apply_textures(&mut parts, a, metalness)?;
+    }
     Ok(helmet_scene(fit_and_place(parts, 2.4, 0.0, -6.0, yaw_deg), aspect, use_bvh))
 }
 
@@ -194,7 +230,7 @@ mod tests {
 
     #[test]
     fn missing_model_file_gives_a_clear_error() {
-        let err = obj_helmet_scene("assets/helmet/nope.obj", 0.0, 1.0, true).err().unwrap();
+        let err = obj_helmet_scene("assets/helmet/nope.obj", None, None, 0.0, 1.0, true).err().unwrap();
         assert!(err.contains("nope.obj"), "{err}");
     }
 
@@ -204,5 +240,33 @@ mod tests {
         add_point_lights(&mut scene);
         assert_eq!(scene.lights.len(), 2);
     }
-}
 
+    #[test]
+    fn missing_texture_file_gives_a_clear_error() {
+        let mut parts = placeholder_helmet_parts();
+        let err = apply_textures(&mut parts, "assets/helmet/nope.png", None).err().unwrap();
+        assert!(err.contains("nope.png"), "{err}");
+    }
+
+    #[test]
+    fn textures_attach_only_to_parts_with_texture_coordinates() {
+        // The placeholder ellipsoids have no UVs, so they keep their named materials.
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("chrome_hero_tex_{}.png", std::process::id()));
+        image::RgbImage::from_pixel(2, 2, image::Rgb([200, 100, 50])).save(&path).unwrap();
+        let mut parts = placeholder_helmet_parts();
+        apply_textures(&mut parts, path.to_str().unwrap(), None).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert!(parts.iter().all(|p| p.albedo.is_none()));
+    }
+
+    #[test]
+    fn floor_can_be_removed_from_a_helmet_scene() {
+        let (mut scene, camera, _) = placeholder_helmet_scene(4.0 / 3.0, true);
+        let before = scene.shapes.len();
+        remove_floor(&mut scene);
+        assert_eq!(scene.shapes.len(), before - 1);
+        // The helmet is still there: the center ray hits it.
+        assert!(scene.hit(&camera.get_ray(0.0, 0.0), 1e-4, f32::INFINITY).is_some());
+    }
+}
