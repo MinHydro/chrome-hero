@@ -38,16 +38,15 @@ pub fn add_point_lights(scene: &mut Scene) {
 
 
 /// Material for a helmet part, chosen by its name in the OBJ file (case does not matter):
-/// visor/glass -> red-tinted glass, dome/black -> matte black, anything else (shell) -> chrome.
+/// visor/glass -> red-tinted glass, dome/black -> matte dark gray, anything else (the shell) -> gold.
+/// The gold is a mirror whose reflection is tinted yellow, so the shell still shows the sky.
 pub fn helmet_material(part: &str) -> Material {
     let name = part.to_lowercase();
     if name.contains("visor") || name.contains("glass") {
         Material::glass(1.5, Vec3::new(1.0, 0.3, 0.25))
     } else if name.contains("dome") || name.contains("black") {
-       Material::matte(Vec3::splat(0.12))
+        Material::matte(Vec3::splat(0.12))
     } else {
-        //Material::chrome()
-        //Material::matte(Vec3::splat(0.5))
         Material { mirror: Vec3::new(0.95, 0.75, 0.35), ..Material::chrome() } // gold
     }
 }
@@ -83,11 +82,22 @@ pub fn fit_and_place(parts: Vec<PolyMesh>, height: f32, center_x: f32, center_z:
     parts.into_iter().map(|p| p.transformed(&m)).collect()
 }
 
+/// Optional clear glass ball for the helmet scenes (`--glass-ball on`). It sits on the floor to the
+/// left of the helmet, where it stays fully inside the frame of the helmet camera, and shows
+/// refraction (the sky upside down inside it) next to the gold mirror and the matte floor.
+pub const GLASS_BALL_CENTER: Vec3 = Vec3::new(-3.0, 0.45, -5.8);
+pub const GLASS_BALL_RADIUS: f32 = 0.45;
+
+pub fn add_glass_ball(scene: &mut Scene) {
+    scene.shapes.push(Box::new(Sphere::new(GLASS_BALL_CENTER, GLASS_BALL_RADIUS, Material::glass(1.5, Vec3::ONE))));
+}
+
 /// Floor + helmet parts + a camera that frames a 2.4-high helmet standing at z = -6.
 /// Returns the scene, the camera and the number of triangles.
 pub fn helmet_scene(parts: Vec<PolyMesh>, aspect: f32, use_bvh: bool) -> (Scene, Camera, usize) {
     let mut shapes: Vec<Box<dyn Shape>> =
-        vec![Box::new(Plane::new(Transform::identity(), Material::matte(Vec3::splat(0.15))))];    let mut triangles = 0;
+        vec![Box::new(Plane::new(Transform::identity(), Material::matte(Vec3::splat(0.15))))];
+    let mut triangles = 0;
     for mut part in parts {
         part.use_bvh = use_bvh;
         triangles += part.triangles.len();
@@ -124,13 +134,28 @@ mod tests {
 
     #[test]
     fn parts_get_materials_from_their_names() {
-    assert!(helmet_material("Visor_glass").transparent);
-    assert!(helmet_material("GLASS").transparent);
-    let dome = helmet_material("dome");
-    assert!(!dome.transparent && dome.mirror == Vec3::ZERO && dome.diffuse.max_element() < 0.2);
-    for name in ["shell", "body", "Helmet.001"] {
-            assert!(helmet_material(name).mirror.max_element() > 0.0, "{name} should be chrome");
+        assert!(helmet_material("Visor_glass").transparent);
+        assert!(helmet_material("GLASS").transparent);
+        let dome = helmet_material("dome");
+        assert!(!dome.transparent && dome.mirror == Vec3::ZERO && dome.diffuse.max_element() < 0.2);
+        for name in ["shell", "body", "Helmet.001"] {
+            let m = helmet_material(name);
+            assert!(m.mirror.max_element() > 0.0, "{name} should be a mirror");
+            assert!(m.mirror.x > m.mirror.z, "{name} should be tinted gold (more red than blue)");
         }
+    }
+
+    #[test]
+    fn the_glass_ball_is_visible_and_not_hidden_behind_the_helmet() {
+        let (mut scene, camera, _) = placeholder_helmet_scene(4.0 / 3.0, true);
+        let before = scene.shapes.len();
+        add_glass_ball(&mut scene);
+        assert_eq!(scene.shapes.len(), before + 1);
+        // Aim a ray from the camera at the ball's center: the first thing it meets must be the ball.
+        let to_ball = (GLASS_BALL_CENTER - camera.origin()).normalize();
+        let hit = scene.hit(&crate::ray::Ray::new(camera.origin(), to_ball), 1e-4, f32::INFINITY).unwrap();
+        assert!(hit.material.transparent, "something is in front of the glass ball");
+        assert!((hit.point - GLASS_BALL_CENTER).length() < GLASS_BALL_RADIUS + 1e-3);
     }
 
     #[test]
@@ -173,7 +198,7 @@ mod tests {
         assert!(err.contains("nope.obj"), "{err}");
     }
 
-        #[test]
+    #[test]
     fn point_light_mode_adds_two_lights() {
         let (mut scene, _) = sphere_scene(1.5);
         add_point_lights(&mut scene);

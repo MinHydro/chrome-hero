@@ -1,20 +1,19 @@
 use image::{RgbImage, Rgb};
 
 pub struct Film {
-    width: u32,
-    height: u32,
     image: RgbImage,
 }
 
 impl Film {
     pub fn new(width: u32, height: u32) -> Self {
-        Film { width, height, image: RgbImage::new(width, height) }
+        Film { image: RgbImage::new(width, height) }
     }
 
     pub fn set_pixel(&mut self, x: u32, y: u32, color: [u8; 3]) {
         self.image.put_pixel(x, y, Rgb(color));
     }
 
+    #[cfg(test)]
     pub fn get_pixel(&self, x: u32, y: u32) -> [u8; 3] {
         self.image.get_pixel(x, y).0
     }

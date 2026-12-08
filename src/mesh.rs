@@ -127,6 +127,7 @@ impl PolyMesh {
     }
 
     /// The same answer as `hit`, found the slow way. Tests compare the two.
+    #[cfg(test)]
     pub fn hit_brute_force(&self, ray: &Ray, t_min: f32, t_max: f32) -> Option<HitRecord> {
         let best = self.closest_brute_force(ray, t_min, t_max)?;
         Some(self.record(ray, best))
@@ -157,6 +158,7 @@ impl Shape for PolyMesh {
 }
 
 /// Flat shading: each triangle gets its own face normal, so edges stay sharp.
+#[cfg(test)]
 pub fn flat_mesh(vertices: Vec<Vec3>, faces: &[[usize; 3]], material: Material) -> PolyMesh {
     let mut normals = Vec::new();
     let mut triangles = Vec::new();
@@ -170,7 +172,8 @@ pub fn flat_mesh(vertices: Vec<Vec3>, faces: &[[usize; 3]], material: Material) 
 }
 
 /// Smooth shading: each vertex gets the average of the face normals touching it,
-/// so shading blends across edges.
+/// so shading blends across edges. (Kept from the Meshes lecture exercise.)
+#[allow(dead_code)]
 pub fn smooth_mesh(vertices: Vec<Vec3>, faces: &[[usize; 3]], material: Material) -> PolyMesh {
     let mut normals = vec![Vec3::ZERO; vertices.len()];
     for f in faces {
@@ -225,6 +228,7 @@ pub fn uv_ellipsoid(center: Vec3, radii: Vec3, rings: usize, segments: usize, ma
 }
 
 /// Step 3a: hardcoded pyramid with hard edges.
+#[cfg(test)]
 pub fn test_pyramid(material: Material) -> PolyMesh {
     let vertices = vec![
         Vec3::new(0.0, 2.5, -6.0),  // 0: apex
@@ -241,6 +245,7 @@ pub fn test_pyramid(material: Material) -> PolyMesh {
 }
 
 /// Step 3b: a bent sheet of triangles with smooth shading across the ridge.
+#[allow(dead_code)]
 pub fn test_smooth_strip(material: Material) -> PolyMesh {
     let vertices = vec![
         Vec3::new(-2.0, 0.5, -6.0), // 0

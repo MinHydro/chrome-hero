@@ -1,6 +1,3 @@
-// Temporary: some new modules are not used by main yet. Remove this line once trace.rs uses them.
-#![allow(dead_code)]
-
 mod camera;
 mod film;
 mod material;
@@ -13,6 +10,7 @@ mod sphere;
 mod transform;
 mod mesh;
 mod bvh;
+mod compare;
 mod envmap;
 mod envsampler;
 mod objreader;
@@ -159,6 +157,10 @@ fn main() {
             preview(path);
         }
         Some("ibl") => run_ibl(&args[2..]),
+        Some("compare") => match compare::run_compare(&args[2..]) {
+            Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
+            Err(e) => eprintln!("{e}"),
+        },
         _ => render_point_light_images(),
     }
 }
@@ -197,6 +199,9 @@ fn run_ibl(args: &[String]) {
             return;
         }
     };
+    if opts.glass_ball && triangles > 0 {
+        scenes::add_glass_ball(&mut scene);
+    }
     if triangles > 0 {
         println!("{triangles} triangles, bvh {}", if opts.bvh { "on" } else { "off" });
     }

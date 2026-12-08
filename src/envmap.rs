@@ -68,6 +68,7 @@ impl EnvMap {
 
     /// A map made of colors that encode direction, for catching a mirrored or rotated world:
     /// r grows toward +x, g toward +y (up), b toward -z (ahead). Not a photograph.
+    #[cfg(test)]
     pub fn axis_test_map() -> EnvMap {
         let (w, h) = (128usize, 64usize);
         let mut pixels = Vec::with_capacity(w * h);
