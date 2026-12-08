@@ -2,9 +2,6 @@ use glam::{Mat4, Quat, Vec3};
 use crate::ray::Ray;
 
 pub struct Transform {
-    pub translate: Vec3,
-    pub rotation: Quat,
-    pub scale: Vec3,
     to_local: Mat4,
 }
 
@@ -14,9 +11,6 @@ impl Transform {
         // so a point is scaled first, then rotated, then translated.
         let to_world = Mat4::from_scale_rotation_translation(scale, rotation, translate);
         Transform {
-            translate,
-            rotation,
-            scale,
             to_local: to_world.inverse(),
         }
     }
