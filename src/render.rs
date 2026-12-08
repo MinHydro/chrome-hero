@@ -52,6 +52,8 @@ pub fn phong_equivalent(m: Material) -> Material {
         Material::phong(m.diffuse * 0.4, Vec3::splat(0.8), 100.0)
     } else if m.mirror.max_element() > 0.0 {
         Material::phong(m.mirror * 0.6, Vec3::splat(0.8), 64.0)
+    } else if m.metalness > 0.0 {
+        Material::phong(m.diffuse, Vec3::splat(0.2 + 0.6 * m.metalness), 60.0)
     } else {
         m
     }

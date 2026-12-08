@@ -1,46 +1,81 @@
 # Chrome Hero
 
-A Rust ray tracer lit by a real HDR photograph of the sky (image-based lighting). A gold sci-fi helmet,
-a matte floor and a glass ball pick up reflections, refraction and shadows from the environment map.
+A Rust ray tracer lit by a real HDR photograph of a desert (image-based lighting). A textured sci-fi helmet
+reflects the sky and the ground, and every surface picks up its light from the environment map: mirror
+reflections, glass refraction and diffuse light, with importance sampling of the map.
 CS 116A final project, **Project G: image-based lighting with HDR environment maps**. Solo project by Minh Long Hang.
 
-> **TODO (student):** put the hero image here: `![hero](images/hero.png)`
+![Chrome Hero: a sci-fi helmet lit only by a desert HDR map](images/hero.png)
+
+*Hero image: the helmet is lit only by the Goegap HDR map (no point lights). The metal parts mirror the sky and the ground.*
+
+## Before and after
+
+| Before: point lights and Blinn-Phong | After: HDR image-based lighting (same scene, same camera) |
+| --- | --- |
+| ![before](images/before.png) | ![after](images/hero.png) |
+
+The "before" image is the original renderer: two point lights, hard shadows, and a gray room. Mirror metal cannot
+be shown, so it becomes ordinary shiny gray. In the "after" image the whole environment lights the helmet, and
+the shiny parts reflect it.
+
+## Bug image: fireflies
+
+With a tiny, very bright sun in the map, most random paths miss it, and a few hit it and become white dots.
+
+| Raw (cosine sampling, no clamp) | Clamp 20 (cosine sampling) | Importance sampling (the fix) |
+| --- | --- | --- |
+| ![raw](images/fireflies_raw.png) | ![clamped](images/fireflies_clamped.png) | ![importance](images/fireflies_importance.png) |
+
+All three: 640x480, 16 samples per pixel, same camera. Clamping limits the bright samples but also removes light.
+Importance sampling aims rays at the bright part of the sky, so the sun is found directly and the picture is
+correctly lit. Multiple importance sampling (`src/trace.rs`) keeps the sun from being counted twice.
 
 ## Build and run
 
 You need Rust (https://rustup.rs). Everything below runs from the repository folder, with forward slashes in paths.
 
 ```
-cargo test                      # 103 tests, should all pass
+cargo test                      # 118 tests, should all pass
 cargo run --release             # the four original point-light (Blinn-Phong) renders
 cargo run --release -- preview assets/goegap_1k.hdr
+mkdir images                    # the folder the renders are saved to
 ```
 
-Main command (importance sampling and all CPU cores are the defaults):
+Hero command (importance sampling and all CPU cores are the defaults):
 
 ```
 cargo run --release -- ibl assets/goegap_1k.hdr --scene helmet --model assets/helmet/helmet_parts3.obj \
-    --spp 256 --width 1920 --height 1080 --out images/hero.png
+    --albedo assets/helmet/hell_Albedo.png --metalness assets/helmet/hell_Metalness.png --floor off \
+    --spp 256 --width 1920 --height 1080 --exposure 1.5 --out images/hero.png
 ```
 
 Options: `--scene spheres|placeholder|helmet`, `--model file.obj`, `--model-yaw degrees`, `--spp N`,
 `--width N`, `--height N`, `--exposure X`, `--yaw degrees` (spins the sky), `--clamp 20|off`,
 `--sampling cosine|importance`, `--bvh on|off`, `--threads N`, `--lighting hdr|points`,
-`--glass-ball on|off`, `--out file.png`. Make the `images` folder first (`mkdir images`).
+`--glass-ball on|off`, `--albedo color.png`, `--metalness metal.png`,
+`--floor on|off` (off = no gray floor, so the HDR sky and ground stay visible), `--out file.png`.
 
-### Reproducing the required images
+Without `--albedo` and `--metalness` the helmet uses simple materials set in code (a gold mirror shell with
+dark matte dome and mouth plate), which is also how the helmet looked before texture mapping was added.
+
+### Reproducing the images
+
+`BASE` below stands for this command:
+
+```
+cargo run --release -- ibl assets/goegap_1k.hdr --scene helmet --model assets/helmet/helmet_parts3.obj \
+    --albedo assets/helmet/hell_Albedo.png --metalness assets/helmet/hell_Metalness.png --floor off
+```
 
 | Image | Commands |
 | --- | --- |
-| Hero | the main command above |
-| Before (point lights) | `cargo run --release -- ibl assets/goegap_1k.hdr --scene helmet --model assets/helmet/helmet_parts3.obj --lighting points --width 1920 --height 1080 --out images/before.png` |
-| After (HDR lighting, same camera) | the main command above, with `--out images/after.png` |
-| Bug image: fireflies | `... --spp 16 --sampling cosine --clamp off --out images/fireflies_raw.png` |
-| Bug "fix" steps | `... --spp 16 --sampling cosine --out images/fireflies_clamped.png`, then `... --spp 16 --sampling importance --out images/fireflies_importance.png` |
-| Noise measurement | render `--spp 1024 --out images/reference.png`, then `cargo run --release -- compare images/reference.png images/fireflies_raw.png images/fireflies_clamped.png images/fireflies_importance.png` |
-| BVH timing | `... --spp 2 --width 160 --height 120 --threads 1 --bvh on`, and again with `--bvh off` |
-
-(`...` stands for `cargo run --release -- ibl assets/goegap_1k.hdr --scene helmet --model assets/helmet/helmet_parts3.obj`.)
+| Hero (the "after" image) | the hero command above |
+| Before (point lights, same camera) | `BASE --lighting points --width 1920 --height 1080 --out images/before.png` |
+| Bug image: fireflies | `BASE --spp 16 --sampling cosine --clamp off --out images/fireflies_raw.png` |
+| Bug "fix" steps | `BASE --spp 16 --sampling cosine --out images/fireflies_clamped.png`, then `BASE --spp 16 --sampling importance --out images/fireflies_importance.png` |
+| Noise comparison against a reference | `BASE --spp 1024 --out images/reference.png`, then `cargo run --release -- compare images/reference.png images/fireflies_raw.png images/fireflies_clamped.png images/fireflies_importance.png` |
+| Glass, mirror and matte balls in the HDR | `cargo run --release -- ibl assets/goegap_1k.hdr --scene spheres --spp 128 --width 1920 --height 1080 --out images/spheres.png` |
 
 ## Lectures this builds on and where the technique lives
 
@@ -52,6 +87,7 @@ Options: `--scene spheres|placeholder|helmet`, `--model file.obj`, `--model-yaw 
 | Sampling | seeded random numbers, cosine-weighted directions, jitter, multiple importance sampling | `src/sampling.rs`, `src/trace.rs`, `src/render.rs` |
 | Refraction | reflect, refract, Fresnel (Schlick), total internal reflection | `src/refract.rs`, `src/trace.rs` |
 | Meshes and Mesh Rendering | triangles, OBJ with named parts, normals, placement | `src/mesh.rs`, `src/objreader.rs`, `src/scenes.rs` |
+| Texture Mapping | texture coordinates per corner, interpolated like normals, bilinear lookup, sRGB decoding, metalness map | `src/texture.rs`, `src/mesh.rs` (`surface_material`), `src/objreader.rs`, `src/trace.rs` |
 | Bounding volume hierarchies | median-split BVH | `src/bvh.rs` |
 | Earlier lectures | camera, spheres, planes, Blinn-Phong, hard shadows | `src/camera.rs`, `src/sphere.rs`, `src/plane.rs`, `src/material.rs` |
 
@@ -59,24 +95,14 @@ Options: `--scene spheres|placeholder|helmet`, `--model file.obj`, `--model-yaw 
 
 | Asset | Source | License |
 | --- | --- | --- |
-| `assets/venice_dawn_1_1k.hdr` | Poly Haven, Venice Dawn 1 | **TODO: copy author and license from its page** (Poly Haven assets are CC0) |
-| `assets/goegap_1k.hdr` | Poly Haven, Goegap | **TODO: copy author and license from its page** |
-| `assets/helmet/wirefamerender.obj` and the parts file made from it | "lowpoly scifi helmet Free low-poly 3D model" by aaakunkun, CGTrader, downloaded Dec 6, 2026 | **TODO: page URL and license text** ("Royalty Free License (no AI)") |
+| `assets/goegap_1k.hdr` | "Goegap" HDRI by **Greg Zaal**, Poly Haven (https://polyhaven.com/a/goegap) | CC0 |
+| `assets/venice_dawn_1_1k.hdr` | "Venice Dawn 1" HDRI, Poly Haven (https://polyhaven.com/a/venice_dawn_1) | CC0 |
+| `assets/helmet/wirefamerender.obj` and the files made from it | "lowpoly scifi helmet Free low-poly 3D model" by **aaakunkun**, CGTrader (https://www.cgtrader.com/designers/aaakunkun?utm_source=credit&utm_source=credit_item_page), downloaded Dec 6, 2026 | Royalty Free License (no AI), as shown on the model's page |
+| `assets/helmet/hell_Albedo.png`, `assets/helmet/hell_Metalness.png` | texture maps from the same CGTrader model (they are packed inside its `.blend` file; extracted as PNG) | same as the model |
 
-The helmet's own textures and `.mtl` file are not used. Materials are assigned in code, per named part:
-the shell is a gold-tinted mirror, the dome and the mouth plate are matte dark gray.
-`tools/prepare_helmet.py` triangulates the model and splits it into the parts `shell`, `dome` and
-`mouth_black` by height. **TODO: add that script to the repository.**
-
-## Measurements
-
-State the conditions with every number (the handout requires it).
-
-| What | Result | Conditions |
-| --- | --- | --- |
-| BVH on versus off | 0.1 s versus 19.8 s (about 200 times faster) | placeholder helmet, 15,200 triangles, 160x120, 2 samples per pixel, 1 thread, cosine sampling. **TODO: CPU model, and repeat on the real helmet (4,324 triangles)** |
-| Multi-core rendering | **TODO** | 1 thread versus all threads, same scene and settings |
-| Noise: cosine versus importance sampling | **TODO: output of the `compare` command** | Goegap map, 16 spp, against a 1024 spp reference |
+Helmet preparation: the downloaded OBJ has quads and larger faces, and the renderer reads triangles only.
+`tools/prepare_helmet.py` triangulates it and splits it into the parts `shell`, `dome` and `mouth_black` by height
+(`helmet_parts3.obj`). The `.mtl` file is not read. Roughness and normal maps are not used.
 
 ## References
 
@@ -92,9 +118,10 @@ State the conditions with every number (the handout requires it).
 
 ## Known limits
 
-- The renderer reads triangle OBJ files only. It ignores `.mtl` files and textures.
-- The border between the helmet's dome and shell follows triangles (it is cut by height), so it is slightly jagged.
-- Glass is clear or tinted; there is no absorption with thickness, no dispersion and no caustics.
+- The renderer reads triangle OBJ files only. It ignores `.mtl` files. Textures come only from `--albedo` and `--metalness`; roughness and normal maps are not used, so the metal looks sharper than in Blender.
+- With `--floor off` nothing catches the helmet's shadow, so it floats; the gray floor is the alternative but it hides the HDR ground.
+- Glass is clear or tinted; there is no absorption with thickness, no dispersion and no caustics. The helmet itself has no glass; glass is shown in the sphere scene.
+- The border between the helmet's dome and shell (used when no textures are given) follows triangles, so it is slightly jagged.
 
 ## Process
 

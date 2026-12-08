@@ -69,6 +69,13 @@ pub fn trace_with(
         let bounce = Ray::new(hit.point, reflect(d, n));
         return m.mirror * trace_with(&bounce, scene, env, sampler, rng, depth - 1, None);
     }
+    // Metal from a texture: with probability = metalness take a mirror bounce tinted by the
+    // albedo, otherwise fall through to the diffuse code below. Each choice carries its own
+    // probability, so the average of many samples is metalness * mirror + (1 - metalness) * matte.
+    if m.metalness > 0.0 && rng.next_f32() < m.metalness {
+        let bounce = Ray::new(hit.point, reflect(d, n));
+        return m.diffuse * trace_with(&bounce, scene, env, sampler, rng, depth - 1, None);
+    }
 
     // Diffuse. Light found by aiming at the sky (only with a sampler):
     //   albedo / pi * L * cos / pdf_light * weight_light, where weight_light = pl / (pl + pb)
@@ -271,5 +278,22 @@ mod tests {
         let mean = sum / n as f64;
         assert!((mean - 0.5).abs() < 0.01, "mean = {mean}");
     }
-}
 
+    #[test]
+    fn textured_metal_ball_in_a_white_room_keeps_its_albedo() {
+        // Metal and matte both give albedo * 1 under a uniform sky, so any mix must give albedo.
+        let env = white_sky();
+        let scene = scene_with(vec![ball(Material::textured(Vec3::splat(0.6), 0.5))]);
+        let mut rng = Rng::new(21);
+        let n = 4000;
+        let mut sum = 0.0f64;
+        for i in 0..n {
+            let x = (i % 20) as f32 * 0.01 - 0.1;
+            let y = (i / 20 % 20) as f32 * 0.01 - 0.1;
+            let c = trace(&Ray::new(Vec3::ZERO, Vec3::new(x, y, -5.0)), &scene, &env, &mut rng, MAX_DEPTH);
+            sum += c.x as f64;
+        }
+        let mean = sum / n as f64;
+        assert!((mean - 0.6).abs() < 0.01, "mean = {mean}");
+    }
+}

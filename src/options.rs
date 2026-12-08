@@ -27,6 +27,9 @@ pub struct IblOptions {
     pub threads: usize,        // 0 = use every core
     pub glass_ball: bool,      // true = add a clear glass ball next to the helmet
     pub points: bool,          // true = point lights + Blinn-Phong (the "before" image)
+    pub floor: bool,           // false = no gray floor, so the HDR sky and ground stay visible
+    pub albedo: Option<String>,    // color texture for the helmet (needs texture coordinates in the OBJ)
+    pub metalness: Option<String>, // metalness texture (white = metal), optional
 }
 
 impl Default for IblOptions {
@@ -48,6 +51,9 @@ impl Default for IblOptions {
             threads: 0,
             glass_ball: false,
             points: false,
+            floor: true,
+            albedo: None,
+            metalness: None,
         }
     }
 }
@@ -105,6 +111,15 @@ impl IblOptions {
                             _ => return Err("--bvh must be 'on' or 'off'".to_string()),
                         }
                     }
+                    "floor" => {
+                        o.floor = match val.as_str() {
+                            "on" => true,
+                            "off" => false,
+                            _ => return Err("--floor must be 'on' or 'off'".to_string()),
+                        }
+                    }
+                    "albedo" => o.albedo = Some(val.clone()),
+                    "metalness" => o.metalness = Some(val.clone()),
                     "lighting" => {
                         o.points = match val.as_str() {
                             "hdr" => false,
@@ -128,6 +143,9 @@ impl IblOptions {
         }
         if !(o.exposure.is_finite() && o.exposure > 0.0) {
             return Err("--exposure must be a positive number".to_string());
+        }
+        if o.metalness.is_some() && o.albedo.is_none() {
+            return Err("--metalness needs --albedo".to_string());
         }
         Ok(o)
     }
@@ -211,5 +229,20 @@ mod tests {
         assert!(!IblOptions::parse(&[]).unwrap().glass_ball);
         assert!(IblOptions::parse(&words("--glass-ball on")).unwrap().glass_ball);
         assert!(IblOptions::parse(&words("--glass-ball yes")).unwrap_err().contains("'on' or 'off'"));
+    }
+
+    #[test]
+    fn texture_options() {
+        let o = IblOptions::parse(&words("--albedo a.png --metalness m.png")).unwrap();
+        assert_eq!((o.albedo.as_deref(), o.metalness.as_deref()), (Some("a.png"), Some("m.png")));
+        assert!(IblOptions::parse(&[]).unwrap().albedo.is_none());
+        assert!(IblOptions::parse(&words("--metalness m.png")).unwrap_err().contains("--albedo"));
+    }
+
+    #[test]
+    fn floor_option() {
+        assert!(IblOptions::parse(&[]).unwrap().floor);
+        assert!(!IblOptions::parse(&words("--floor off")).unwrap().floor);
+        assert!(IblOptions::parse(&words("--floor sand")).unwrap_err().contains("'on' or 'off'"));
     }
 }

@@ -1,5 +1,5 @@
 use std::fs;
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use crate::material::Material;
 use crate::mesh::{PolyMesh, Triangle};
 
@@ -10,15 +10,33 @@ pub struct ObjData {
     /// (part name, triangles). A part starts at an `o` or `g` line; a file with neither
     /// uses its `usemtl` name, and failing that the name "default".
     pub parts: Vec<(String, Vec<Triangle>)>,
+    /// Texture coordinates (`vt` lines).
+    pub texcoords: Vec<Vec2>,
+    /// For each part (same order as `parts`), the texcoord indices of every triangle's corners.
+    /// `usize::MAX` means the corner has no texture coordinate.
+    pub part_uvs: Vec<Vec<[usize; 3]>>,
 }
 
 impl ObjData {
     /// One mesh per part. `material_for` picks each part's material from its name.
     pub fn into_meshes(self, material_for: impl Fn(&str) -> Material) -> Vec<PolyMesh> {
-        let ObjData { vertices, normals, parts } = self;
+        let ObjData { vertices, normals, parts, texcoords, part_uvs } = self;
         parts
             .into_iter()
-            .map(|(name, triangles)| PolyMesh::new(vertices.clone(), normals.clone(), triangles, material_for(&name)))
+            .zip(part_uvs)
+            .map(|((name, triangles), uv_idx)| {
+                let mut mesh = PolyMesh::new(vertices.clone(), normals.clone(), triangles, material_for(&name));
+                if !texcoords.is_empty() {
+                    mesh.uvs = uv_idx
+                        .iter()
+                        .map(|ix| {
+                            let uv = |k: usize| if ix[k] == usize::MAX { Vec2::ZERO } else { texcoords[ix[k]] };
+                            [uv(0), uv(1), uv(2)]
+                        })
+                        .collect();
+                }
+                mesh
+            })
             .collect()
     }
 
@@ -28,11 +46,13 @@ impl ObjData {
     }
 }
 
-/// Reads only `v`, `vn`, `o`, `g`, `usemtl` and triangular `f` lines. Everything else is ignored.
+/// Reads only `v`, `vn`, `vt`, `o`, `g`, `usemtl` and triangular `f` lines. Everything else is ignored.
 pub fn parse_obj(text: &str) -> Result<ObjData, String> {
     let mut vertices: Vec<Vec3> = Vec::new();
     let mut normals: Vec<Vec3> = Vec::new();
     let mut parts: Vec<(String, Vec<Triangle>)> = Vec::new();
+    let mut texcoords: Vec<Vec2> = Vec::new();
+    let mut part_uvs: Vec<Vec<[usize; 3]>> = Vec::new();
     let mut group: Option<String> = None; // latest o / g name
     let mut material: Option<String> = None; // latest usemtl name
 
@@ -41,6 +61,14 @@ pub fn parse_obj(text: &str) -> Result<ObjData, String> {
         match parts_iter.next() {
             Some("v") => vertices.push(parse_vec3(&mut parts_iter, line_no)?),
             Some("vn") => normals.push(parse_vec3(&mut parts_iter, line_no)?.normalize()),
+            Some("vt") => {
+                let mut c = [0.0f32; 2];
+                for k in 0..2 {
+                    let s = parts_iter.next().ok_or_else(|| format!("line {}: missing number", line_no + 1))?;
+                    c[k] = s.parse().map_err(|_| format!("line {}: bad number '{}'", line_no + 1, s))?;
+                }
+                texcoords.push(Vec2::new(c[0], c[1]));
+            }
             Some("o") | Some("g") => group = parts_iter.next().map(String::from),
             Some("usemtl") => material = parts_iter.next().map(String::from),
             Some("f") => {
@@ -54,10 +82,14 @@ pub fn parse_obj(text: &str) -> Result<ObjData, String> {
 
                 let mut v = [0usize; 3];
                 let mut n = [usize::MAX; 3];
+                let mut t = [usize::MAX; 3];
                 for (k, tok) in tokens.iter().enumerate() {
                     // Formats: "v", "v/vt", "v//vn", "v/vt/vn"
                     let fields: Vec<&str> = tok.split('/').collect();
                     v[k] = obj_index(fields[0], vertices.len(), line_no)?;
+                    if fields.len() >= 2 && !fields[1].is_empty() {
+                        t[k] = obj_index(fields[1], texcoords.len(), line_no)?;
+                    }
                     if fields.len() == 3 && !fields[2].is_empty() {
                         n[k] = obj_index(fields[2], normals.len(), line_no)?;
                     }
@@ -77,16 +109,22 @@ pub fn parse_obj(text: &str) -> Result<ObjData, String> {
                 }
 
                 let name = group.clone().or_else(|| material.clone()).unwrap_or_else(|| "default".to_string());
-                match parts.iter_mut().find(|(existing, _)| *existing == name) {
-                    Some((_, tris)) => tris.push(Triangle { v, n }),
-                    None => parts.push((name, vec![Triangle { v, n }])),
-                }
+                let slot = match parts.iter().position(|(existing, _)| *existing == name) {
+                    Some(i) => i,
+                    None => {
+                        parts.push((name, Vec::new()));
+                        part_uvs.push(Vec::new());
+                        parts.len() - 1
+                    }
+                };
+                parts[slot].1.push(Triangle { v, n });
+                part_uvs[slot].push(t);
             }
             _ => {} // comments, texture coordinates, smoothing groups, etc.
         }
     }
 
-    Ok(ObjData { vertices, normals, parts })
+    Ok(ObjData { vertices, normals, parts, texcoords, part_uvs })
 }
 
 pub fn read_obj_file(path: &str) -> Result<ObjData, String> {
@@ -214,5 +252,23 @@ f 1 2 4
         assert_eq!(mesh.triangles.len(), 3);
         let err = load_obj("assets/not_here.obj", Material::chrome()).err().unwrap();
         assert!(err.contains("not_here.obj"), "{err}");
+    }
+
+    #[test]
+    fn texture_coordinates_are_read_per_part() {
+        let text = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\no a\nf 1/1/1 2/2/1 3/3/1\n";
+        let data = parse_obj(text).unwrap();
+        assert_eq!(data.texcoords.len(), 3);
+        assert_eq!(data.part_uvs[0][0], [0, 1, 2]);
+        let meshes = data.into_meshes(|_| Material::chrome());
+        assert_eq!(meshes[0].uvs.len(), 1);
+        assert_eq!(meshes[0].uvs[0][1], glam::Vec2::new(1.0, 0.0));
+    }
+
+    #[test]
+    fn faces_without_uvs_still_load() {
+        let data = parse_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        assert_eq!(data.part_uvs[0][0], [usize::MAX; 3]);
+        assert!(data.into_meshes(|_| Material::chrome())[0].uvs.is_empty());
     }
 }
