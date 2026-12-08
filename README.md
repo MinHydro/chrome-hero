@@ -31,6 +31,30 @@ All three: 640x480, 16 samples per pixel, same camera. Clamping limits the brigh
 Importance sampling aims rays at the bright part of the sky, so the sun is found directly and the picture is
 correctly lit. Multiple importance sampling (`src/trace.rs`) keeps the sun from being counted twice.
 
+## Glass, mirror and matte in the HDR
+
+![matte, chrome and glass balls lit by the desert HDR](images/spheres.png)
+
+The same lighting on a matte red ball, a chrome ball and a glass ball. The chrome ball mirrors the desert and its
+neighbors, the glass ball flips the horizon (refraction, index 1.5, Fresnel reflection at the edges), and all three
+cast sun shadows. 1920x1080, 128 samples per pixel.
+
+## Measurements
+
+Hardware: Intel Core i5-12500H (16 threads), Windows. Scene: the textured helmet (4,324 triangles) lit by the
+Goegap HDR map, importance sampling.
+
+| What | Result | Conditions |
+| --- | --- | --- |
+| BVH on versus off | 0.1 s versus 4.6 s (about 46 times faster) | 160x120, 2 samples per pixel, 1 thread. The timer has 0.1 s resolution, so the ratio is approximate |
+| Multi-core rendering | 5.1 s with 1 thread versus 0.6 s with 16 threads (about 8.5 times faster) | 640x480, 16 samples per pixel, BVH on, same scene and settings. The 16 threads are 4 performance cores with hyper-threading plus 8 efficiency cores, so less than 16 times is expected |
+| Noise (RMSE against the reference, lower is better) | cosine, no clamp: **16.18**; cosine, clamp 20: **16.12**; importance: **5.02** | 640x480, 16 samples per pixel, 0 to 255 scale, reference = 1024 samples per pixel with importance sampling |
+| Brightness lost (mean offset against the reference) | cosine, no clamp: -5.93; clamp 20: -5.94; importance: -0.33 | same images. A negative number means the image is darker than the reference |
+
+Importance sampling has about 3.2 times lower error than cosine sampling. Clamping the bright samples changes the
+error very little and does not bring back the missing light, because most paths never find the sun at 16 samples.
+Importance sampling finds the sun directly.
+
 ## Build and run
 
 You need Rust (https://rustup.rs). Everything below runs from the repository folder, with forward slashes in paths.
@@ -75,7 +99,7 @@ cargo run --release -- ibl assets/goegap_1k.hdr --scene helmet --model assets/he
 | Bug image: fireflies | `BASE --spp 16 --sampling cosine --clamp off --out images/fireflies_raw.png` |
 | Bug "fix" steps | `BASE --spp 16 --sampling cosine --out images/fireflies_clamped.png`, then `BASE --spp 16 --sampling importance --out images/fireflies_importance.png` |
 | Noise comparison against a reference | `BASE --spp 1024 --out images/reference.png`, then `cargo run --release -- compare images/reference.png images/fireflies_raw.png images/fireflies_clamped.png images/fireflies_importance.png` |
-| Glass, mirror and matte balls in the HDR | `cargo run --release -- ibl assets/goegap_1k.hdr --scene spheres --spp 128 --width 1920 --height 1080 --out images/spheres.png` |
+| Glass, mirror and matte balls in the HDR (`images/spheres.png`) | `cargo run --release -- ibl assets/goegap_1k.hdr --scene spheres --spp 128 --width 1920 --height 1080 --out images/spheres.png` |
 
 ## Lectures this builds on and where the technique lives
 
@@ -120,7 +144,7 @@ Helmet preparation: the downloaded OBJ has quads and larger faces, and the rende
 
 - The renderer reads triangle OBJ files only. It ignores `.mtl` files. Textures come only from `--albedo` and `--metalness`; roughness and normal maps are not used, so the metal looks sharper than in Blender.
 - With `--floor off` nothing catches the helmet's shadow, so it floats; the gray floor is the alternative but it hides the HDR ground.
-- Glass is clear or tinted; there is no absorption with thickness, no dispersion and no caustics. The helmet itself has no glass; glass is shown in the sphere scene.
+- Glass is clear or tinted; there is no absorption with thickness, no dispersion and no photon-mapped caustics (light focused through glass is found only by random bounces, so it is noisy). The helmet itself has no glass; glass is shown in the sphere scene.
 - The border between the helmet's dome and shell (used when no textures are given) follows triangles, so it is slightly jagged.
 
 ## Process
