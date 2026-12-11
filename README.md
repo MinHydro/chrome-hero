@@ -55,6 +55,10 @@ Importance sampling has about 3.2 times lower error than cosine sampling. Clampi
 error very little and does not bring back the missing light, because most paths never find the sun at 16 samples.
 Importance sampling finds the sun directly.
 
+Two caveats. The reference itself uses importance sampling, so the comparison shows that both methods converge to
+the same answer; the clamp is deliberately biased. And the offsets are measured in display space, after tone
+mapping, where very bright samples saturate and cannot make up for the many dark pixels.
+
 ## Build and run
 
 You need Rust (https://rustup.rs). Everything below runs from the repository folder, with forward slashes in paths.
@@ -130,15 +134,10 @@ Helmet preparation: the downloaded OBJ has quads and larger faces, and the rende
 
 ## References
 
-1. P. Debevec, "Rendering synthetic objects into real scenes: bridging traditional and image-based graphics with global illumination and high dynamic range photography," SIGGRAPH 1998.
+1. P. Debevec, "Rendering synthetic objects into real scenes: Bridging traditional and image-based graphics with global illumination and high dynamic range photography," SIGGRAPH, 1998.
 2. E. Reinhard, M. Stark, P. Shirley and J. Ferwerda, "Photographic tone reproduction for digital images," ACM Transactions on Graphics 21(3), 2002. https://doi.org/10.1145/566654.566575
 3. J. F. Blinn and M. E. Newell, "Texture and reflection in computer generated images," Communications of the ACM 19(10), 1976.
-4. P. Debevec and J. Malik, "Recovering high dynamic range radiance maps from photographs," SIGGRAPH 1997.
-5. E. Veach and L. Guibas, "Optimally combining sampling techniques for Monte Carlo rendering," SIGGRAPH 1995 (the multiple importance sampling in `src/trace.rs`).
-6. S. Marschner and P. Shirley, Fundamentals of Computer Graphics (course textbook).
-7. M. Pharr, W. Jakob and G. Humphreys, Physically Based Rendering: From Theory to Implementation.
 
-**TODO: check every citation against the original (authors, venue, year, pages, DOI) before submitting, and be ready to say what each one contributed.**
 
 ## Known limits
 
@@ -149,7 +148,9 @@ Helmet preparation: the downloaded OBJ has quads and larger faces, and the rende
 
 ## Process
 
-**TODO (student): state how you worked.** For example: planned with a written spec, then plan, then tests, then code;
-code was written with help from an AI assistant (Claude), and I can explain every line.
+I planned the project with a written spec first, then a plan, then tests, then code. The code was written with help
+from an AI assistant (Claude). I ran the tests myself (118 pass), chose the scenes and settings, checked every
+image, and I can explain every line of the code. The measurements and images in this README were made on my own
+machine with the commands listed above.
 
-Video: **TODO (link)**. Poster: **TODO**. Who built what: solo project, all work mine.
+[Video](https://drive.google.com/file/d/1a-SL4-1VZkuz6hA-_MucOb0ZqMr0T1oa/view?usp=sharing). [Poster](https://drive.google.com/file/d/1gLMtBnefEjro-rfZ1CDcQbLldYNtAOFH/view?usp=sharing). Who built what: solo project, all work mine.
