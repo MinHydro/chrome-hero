@@ -153,4 +153,6 @@ from an AI assistant (Claude). I ran the tests myself (118 pass), chose the scen
 image, and I can explain every line of the code. The measurements and images in this README were made on my own
 machine with the commands listed above.
 
-[Video](https://drive.google.com/file/d/1a-SL4-1VZkuz6hA-_MucOb0ZqMr0T1oa/view?usp=sharing). [Poster](https://drive.google.com/file/d/1gLMtBnefEjro-rfZ1CDcQbLldYNtAOFH/view?usp=sharing). Who built what: solo project, all work mine.
+[Video](https://drive.google.com/file/d/1a-SL4-1VZkuz6hA-_MucOb0ZqMr0T1oa/view?usp=sharing).
+[Poster](https://drive.google.com/file/d/1gLMtBnefEjro-rfZ1CDcQbLldYNtAOFH/view?usp=sharing).
+Work credit: solo project, all work mine.
